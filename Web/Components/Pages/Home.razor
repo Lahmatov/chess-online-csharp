@@ -6,6 +6,7 @@
 *@
 
 @page "/"
+@using Chess.Core
 @using Chess.Web.Services
 
 @* @inject просит у приложения готовый объект. GameRooms мы зарегистрировали в Program.cs. *@
@@ -22,6 +23,15 @@
         <p>Вы играете белыми. После создания появится ссылка для соперника.</p>
         @* @onclick связывает нажатие кнопки с методом C#. JavaScript писать не нужно. *@
         <button class="primary" @onclick="CreateGame">Создать игру</button>
+    </section>
+
+    <section>
+        <h2>Игра с ботом</h2>
+        <p>Вы играете белыми, бот отвечает чёрными. Выберите уровень.</p>
+        @* Лямбда () => ... нужна, чтобы передать в метод аргумент. *@
+        <button @onclick="() => CreateBotGame(BotLevel.Easy)">Лёгкий</button>
+        <button @onclick="() => CreateBotGame(BotLevel.Medium)">Средний</button>
+        <button @onclick="() => CreateBotGame(BotLevel.Hard)">Сложный</button>
     </section>
 
     <section>
@@ -45,6 +55,12 @@
     private void CreateGame()
     {
         GameRoom room = Rooms.Create();
+        Navigation.NavigateTo($"/game/{room.Code}/white");
+    }
+
+    private void CreateBotGame(BotLevel level)
+    {
+        GameRoom room = Rooms.Create(level);
         Navigation.NavigateTo($"/game/{room.Code}/white");
     }
 

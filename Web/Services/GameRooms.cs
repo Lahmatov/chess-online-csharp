@@ -49,13 +49,24 @@ public sealed class GameRoom
 
     public string Code { get; }
 
+    // Уровень бота или null, если в комнате играют два человека.
+    public BotLevel? Bot { get; }
+
+    // Бот всегда играет чёрными, человек — белыми.
+    public const PieceColor BotColor = PieceColor.Black;
+
+    // Номер состояния: растёт на каждый ход и каждый рестарт. Нужен боту, чтобы
+    // понять, что пока он думал, позиция не изменилась (см. StartBotIfNeeded).
+    private int version;
+
     // Событие для страниц: «в комнате что-то изменилось, перерисуйтесь».
     // Знак вопроса: подписчиков может не быть, и тогда значение равно null.
     public event Action? Changed;
 
-    public GameRoom(string code)
+    public GameRoom(string code, BotLevel? bot = null)
     {
         Code = code;
+        Bot = bot;
     }
 
     public GameSnapshot GetSnapshot()
@@ -94,7 +105,18 @@ public sealed class GameRoom
                 return false;
             }
 
+            // В комнате с ботом человек не может ходить за бота,
+            // даже если откроет страницу чёрных по ссылке.
+            if (Bot is not null && player == BotColor)
+            {
+                return false;
+            }
+
             moved = game.TryMakeMove(from, to);
+            if (moved)
+            {
+                version++;
+            }
         }
 
         // Оповещаем уже ПОСЛЕ выхода из замка. Подписчики в ответ вызовут
@@ -103,6 +125,7 @@ public sealed class GameRoom
         if (moved)
         {
             Changed?.Invoke();
+            StartBotIfNeeded();
         }
 
         return moved;
@@ -113,9 +136,76 @@ public sealed class GameRoom
         lock (gate)
         {
             game.Restart();
+            version++;
         }
 
         Changed?.Invoke();
+    }
+
+    // Ход бота. Для сервера бот — такой же игрок: его ход проходит через
+    // ту же проверку ChessGame.TryMakeMove и рассылается тем же событием Changed.
+    private void StartBotIfNeeded()
+    {
+        if (Bot is null)
+        {
+            return;
+        }
+
+        BoardState position;
+        int startedAt;
+
+        lock (gate)
+        {
+            bool finished = game.Status == GameStatus.Checkmate || game.Status == GameStatus.Stalemate;
+            if (finished || game.Board.SideToMove != BotColor)
+            {
+                return;
+            }
+
+            // Бот думает над КОПИЕЙ доски и вне замка. Сложный уровень может
+            // считать заметное время, и всё это время замок был бы занят:
+            // страница не смогла бы даже получить снимок для отрисовки.
+            position = game.Board.Clone();
+            startedAt = version;
+        }
+
+        // Task.Run запускает код в фоновом потоке, не задерживая игрока,
+        // который только что сделал ход. "_ =" значит «результат задачи нам не нужен».
+        _ = Task.Run(async () =>
+        {
+            // Небольшая пауза, чтобы ответ не появлялся мгновенно: так приятнее играть.
+            Task pause = Task.Delay(500);
+            Move? move = ChessBot.ChooseMove(position, Bot.Value, Random.Shared);
+            await pause;
+
+            if (move is null)
+            {
+                return;
+            }
+
+            bool moved;
+
+            lock (gate)
+            {
+                // Пока бот думал, игрок мог нажать «Новая партия».
+                // Тогда найденный ход относится к уже несуществующей позиции.
+                if (version != startedAt)
+                {
+                    return;
+                }
+
+                moved = game.TryMakeMove(move.Value.From, move.Value.To, move.Value.Promotion);
+                if (moved)
+                {
+                    version++;
+                }
+            }
+
+            if (moved)
+            {
+                Changed?.Invoke();
+            }
+        });
     }
 }
 
@@ -129,13 +219,14 @@ public sealed class GameRooms
     // Буквы без похожих друг на друга (нет O и 0, I и 1), чтобы код было легко продиктовать.
     private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-    public GameRoom Create()
+    // bot: уровень бота-соперника или null для игры с человеком.
+    public GameRoom Create(BotLevel? bot = null)
     {
         while (true)
         {
             // Random.Shared — общий потокобезопасный генератор случайных чисел.
             string code = new string(Random.Shared.GetItems<char>(Alphabet, 5));
-            var room = new GameRoom(code);
+            var room = new GameRoom(code, bot);
 
             // TryAdd вернёт false, если такой код уже занят, — тогда пробуем ещё раз.
             if (rooms.TryAdd(code, room))

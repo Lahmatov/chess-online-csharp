@@ -60,6 +60,49 @@ var stalemate = BoardState.FromFen("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
 Check("пат: ходов нет", MoveGenerator.GenerateLegalMoves(stalemate).Count, 0);
 Check("пат: шаха нет", MoveGenerator.IsInCheck(stalemate, PieceColor.Black) ? 1 : 0, 0);
 
+// --- Бот ---
+
+// Мат в один ход: Ra8#. Средний и сложный уровни обязаны его найти.
+var mateInOne = BoardState.FromFen("6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1");
+Check("бот (средний) ставит мат в один ход", BotMove(mateInOne, BotLevel.Medium) == "a1a8" ? 1 : 0, 1);
+Check("бот (сложный) ставит мат в один ход", BotMove(mateInOne, BotLevel.Hard) == "a1a8" ? 1 : 0, 1);
+
+// Ферзь стоит под боем пешки: его надо забрать.
+var hangingQueen = BoardState.FromFen("4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1");
+Check("бот (средний) берёт ферзя", BotMove(hangingQueen, BotLevel.Medium) == "e4d5" ? 1 : 0, 1);
+Check("бот (сложный) берёт ферзя", BotMove(hangingQueen, BotLevel.Hard) == "e4d5" ? 1 : 0, 1);
+
+// В позиции без ходов бот возвращает null.
+Check("бот без ходов возвращает null", ChessBot.ChooseMove(stalemate, BotLevel.Hard, new Random(1)) is null ? 1 : 0, 1);
+
+// Партия «лёгкий против среднего»: каждый ход бота должен быть принят ядром.
+var botGame = new ChessGame();
+var rng = new Random(1);
+int rejected = 0;
+for (int ply = 0; ply < 200; ply++)
+{
+    BotLevel level = ply % 2 == 0 ? BotLevel.Easy : BotLevel.Medium;
+    Move? move = ChessBot.ChooseMove(botGame.Board, level, rng);
+    if (move is null)
+    {
+        break;
+    }
+
+    if (!botGame.TryMakeMove(move.Value.From, move.Value.To, move.Value.Promotion))
+    {
+        rejected++;
+    }
+}
+Check("все ходы ботов приняты ядром", rejected, 0);
+
+// Сколько думает сложный уровень (не проверка, а справка).
+var timer = System.Diagnostics.Stopwatch.StartNew();
+ChessBot.ChooseMove(BoardState.CreateInitial(), BotLevel.Hard, new Random(1));
+long startMs = timer.ElapsedMilliseconds;
+timer.Restart();
+ChessBot.ChooseMove(BoardState.FromFen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"), BotLevel.Hard, new Random(1));
+Console.WriteLine($"Сложный бот думает: начальная позиция {startMs} мс, сложная позиция {timer.ElapsedMilliseconds} мс");
+
 Console.WriteLine(failed == 0 ? "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" : $"\nПРОВАЛЕНО ТЕСТОВ: {failed}");
 return failed == 0 ? 0 : 1;
 
@@ -94,6 +137,12 @@ void Check(string name, long actual, long expected)
     }
 
     Console.WriteLine($"{(ok ? "OK  " : "FAIL")} {name}: получено {actual}, ожидалось {expected}");
+}
+
+string BotMove(BoardState board, BotLevel level)
+{
+    Move? move = ChessBot.ChooseMove(board, level, new Random(1));
+    return move is null ? "" : move.Value.ToString();
 }
 
 int Sq(string name) => BoardState.SquareFromName(name);

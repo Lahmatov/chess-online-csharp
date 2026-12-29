@@ -55,7 +55,11 @@ else
             <a href="/">Выйти</a>
         </div>
 
-        @if (myColor == PieceColor.White)
+        @if (room.Bot is not null)
+        {
+            <p class="role">Соперник: бот, уровень «@BotLevelName(room.Bot.Value)»</p>
+        }
+        else if (myColor == PieceColor.White)
         {
             <section class="invite">
                 <p>Код игры: <strong>@Code</strong>. Ссылка для соперника:</p>
@@ -230,6 +234,16 @@ else
             PieceColor.White => "Вы играете белыми",
             PieceColor.Black => "Вы играете чёрными",
             _ => "Вы зритель"
+        };
+    }
+
+    private static string BotLevelName(BotLevel level)
+    {
+        return level switch
+        {
+            BotLevel.Easy => "лёгкий",
+            BotLevel.Medium => "средний",
+            _ => "сложный"
         };
     }
 
