@@ -1,0 +1,63 @@
+@*
+    ОНЛАЙН, ЧАСТЬ 2. Главная страница: создать игру или войти по коду.
+
+    Файл .razor — это HTML-разметка вперемешку с C#. Всё, что начинается с @, — код.
+    Внизу, в блоке @code, лежат поля и методы этой страницы.
+*@
+
+@page "/"
+@using Chess.Web.Services
+
+@* @inject просит у приложения готовый объект. GameRooms мы зарегистрировали в Program.cs. *@
+@inject GameRooms Rooms
+@inject NavigationManager Navigation
+
+<PageTitle>Шахматы онлайн</PageTitle>
+
+<main class="home">
+    <h1>Шахматы онлайн</h1>
+
+    <section>
+        <h2>Новая партия</h2>
+        <p>Вы играете белыми. После создания появится ссылка для соперника.</p>
+        @* @onclick связывает нажатие кнопки с методом C#. JavaScript писать не нужно. *@
+        <button class="primary" @onclick="CreateGame">Создать игру</button>
+    </section>
+
+    <section>
+        <h2>Войти по коду</h2>
+        <p>Соперник создал игру и прислал код из пяти символов.</p>
+        @* @bind связывает поле ввода с переменной: что введено, то и лежит в joinCode. *@
+        <input @bind="joinCode" @bind:event="oninput" maxlength="5" placeholder="Код" aria-label="Код игры" />
+        <button @onclick="JoinGame">Войти чёрными</button>
+
+        @if (error is not null)
+        {
+            <p class="error">@error</p>
+        }
+    </section>
+</main>
+
+@code {
+    private string joinCode = "";
+    private string? error;
+
+    private void CreateGame()
+    {
+        GameRoom room = Rooms.Create();
+        Navigation.NavigateTo($"/game/{room.Code}/white");
+    }
+
+    private void JoinGame()
+    {
+        GameRoom? room = Rooms.Find(joinCode);
+
+        if (room is null)
+        {
+            error = "Игра с таким кодом не найдена.";
+            return;
+        }
+
+        Navigation.NavigateTo($"/game/{room.Code}/black");
+    }
+}

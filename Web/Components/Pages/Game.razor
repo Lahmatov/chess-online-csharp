@@ -1,0 +1,256 @@
+@*
+    ОНЛАЙН, ЧАСТЬ 3. Страница партии: доска, клики и обновление по сети.
+
+    Сравни этот файл с Assets/Scripts/Unity/ChessBoardView.cs. Они делают одно и то же
+    разными средствами: рисуют состояние и превращают клики в просьбы о ходе.
+    Правил шахмат нет ни там, ни здесь. Это и есть польза от отдельного ядра:
+    новая «картинка» пишется без переписывания логики.
+
+    Адрес страницы: /game/КОД/white или /game/КОД/black.
+    Любое другое слово вместо цвета делает посетителя зрителем.
+*@
+
+@page "/game/{Code}/{Side}"
+@using Chess.Core
+@using Chess.Web.Services
+
+@* IDisposable обязывает написать метод Dispose — его вызовут, когда страницу закроют. *@
+@implements IDisposable
+@inject GameRooms Rooms
+@inject NavigationManager Navigation
+
+<PageTitle>Шахматы: игра @Code</PageTitle>
+
+@if (room is null || snapshot is null)
+{
+    <main class="home">
+        <h1>Игра не найдена</h1>
+        <p>Возможно, сервер перезапускался: партии хранятся только в памяти.</p>
+        <a href="/">На главную</a>
+    </main>
+}
+else
+{
+    <main class="game">
+        <h1>@StatusText()</h1>
+        <p class="role">@RoleText()</p>
+
+        <div class="board">
+            @foreach (int square in SquaresInDrawOrder())
+            {
+                Piece piece = snapshot.Squares[square];
+
+                <button class="@SquareClass(square)" aria-label="@BoardState.SquareName(square)"
+                        @onclick="() => OnSquareClicked(square)">
+                    @if (!piece.IsEmpty)
+                    {
+                        <span class="@(piece.Color == PieceColor.White ? "piece white" : "piece black")">@Glyph(piece.Type)</span>
+                    }
+                </button>
+            }
+        </div>
+
+        <div class="actions">
+            <button @onclick="Restart">Новая партия</button>
+            <a href="/">Выйти</a>
+        </div>
+
+        @if (myColor == PieceColor.White)
+        {
+            <section class="invite">
+                <p>Код игры: <strong>@Code</strong>. Ссылка для соперника:</p>
+                <input readonly value="@OpponentLink()" aria-label="Ссылка для соперника" />
+            </section>
+        }
+    </main>
+}
+
+@code {
+    // [Parameter] — значение приходит из адреса страницы (см. @page выше).
+    [Parameter] public string Code { get; set; } = "";
+    [Parameter] public string Side { get; set; } = "";
+
+    private GameRoom? room;
+
+    // Последний снимок состояния, полученный от сервера. Только его мы и рисуем.
+    private GameSnapshot? snapshot;
+
+    // За кого играет этот посетитель. null — зритель.
+    private PieceColor? myColor;
+
+    // Состояние интерфейса, а не игры: у каждого игрока своё, по сети не передаётся.
+    private int selectedSquare = -1;
+    private List<Move> targets = new();
+
+    // Вызывается один раз при открытии страницы.
+    protected override void OnInitialized()
+    {
+        room = Rooms.Find(Code);
+        if (room is null)
+        {
+            return;
+        }
+
+        myColor = Side.ToLowerInvariant() switch
+        {
+            "white" => PieceColor.White,
+            "black" => PieceColor.Black,
+            _ => null
+        };
+
+        snapshot = room.GetSnapshot();
+
+        // Подписываемся на изменения комнаты. Это шаг 3 схемы из GameRooms.cs.
+        room.Changed += OnRoomChanged;
+    }
+
+    // Сюда мы попадаем, когда ЛЮБОЙ игрок сделал ход, в том числе соперник.
+    private void OnRoomChanged()
+    {
+        // Событие приходит из потока того игрока, который сделал ход.
+        // Трогать свою страницу из чужого потока нельзя, поэтому просим Blazor
+        // выполнить код «у себя» через InvokeAsync.
+        _ = InvokeAsync(() =>
+        {
+            snapshot = room!.GetSnapshot();
+            selectedSquare = -1;
+            targets.Clear();
+
+            // Говорим Blazor: данные изменились, перерисуй страницу.
+            // Он сам вычислит разницу и отправит в браузер только её.
+            StateHasChanged();
+        });
+    }
+
+    // Обязательно отписываемся. Иначе комната продолжит держать ссылку на закрытую
+    // страницу, и та никогда не будет удалена из памяти сервера (утечка памяти).
+    public void Dispose()
+    {
+        if (room is not null)
+        {
+            room.Changed -= OnRoomChanged;
+        }
+    }
+
+    // Три случая — те же, что в ChessBoardView.OnSquareClicked в слое Unity.
+    private void OnSquareClicked(int square)
+    {
+        // Зритель и игрок не в свою очередь ничего выбрать не могут.
+        // Это удобство интерфейса, а не защита: настоящая проверка — в GameRoom.TryMove.
+        if (room is null || snapshot is null || myColor is null || snapshot.SideToMove != myColor)
+        {
+            return;
+        }
+
+        if (selectedSquare >= 0 && targets.Any(move => move.To == square))
+        {
+            // Шаг 1 схемы: ПРОСИМ сервер сделать ход. Если он согласится,
+            // придёт событие Changed, и доска обновится у обоих игроков.
+            room.TryMove(myColor.Value, selectedSquare, square);
+            return;
+        }
+
+        Piece piece = snapshot.Squares[square];
+        if (!piece.IsEmpty && piece.Color == myColor)
+        {
+            selectedSquare = square;
+            targets = room.GetLegalMovesFrom(square);
+            return;
+        }
+
+        selectedSquare = -1;
+        targets.Clear();
+    }
+
+    private void Restart()
+    {
+        room?.Restart();
+    }
+
+    // В каком порядке рисовать клетки. Доска — это сетка 8x8, которая заполняется
+    // слева направо и сверху вниз. Белым сверху нужна восьмая горизонталь,
+    // а чёрным доску переворачиваем, чтобы свои фигуры были внизу.
+    private IEnumerable<int> SquaresInDrawOrder()
+    {
+        bool flipped = myColor == PieceColor.Black;
+
+        for (int row = 0; row < 8; row++)
+        {
+            for (int column = 0; column < 8; column++)
+            {
+                int rank = flipped ? row : 7 - row;
+                int file = flipped ? 7 - column : column;
+
+                // yield return отдаёт значения по одному, не создавая список целиком.
+                yield return rank * 8 + file;
+            }
+        }
+    }
+
+    // Набор CSS-классов клетки. Внешний вид задан в wwwroot/app.css.
+    private string SquareClass(int square)
+    {
+        bool dark = (square % 8 + square / 8) % 2 == 0;
+        string css = dark ? "square dark" : "square light";
+
+        if (snapshot!.LastMove is Move last && (last.From == square || last.To == square))
+        {
+            css += " last";
+        }
+
+        if (square == selectedSquare)
+        {
+            css += " selected";
+        }
+        else if (targets.Any(move => move.To == square))
+        {
+            css += " target";
+        }
+
+        return css;
+    }
+
+    private string StatusText()
+    {
+        string side = snapshot!.SideToMove == PieceColor.White ? "белых" : "чёрных";
+
+        return snapshot.Status switch
+        {
+            GameStatus.Checkmate => "Мат. Победили " + (snapshot.Winner == PieceColor.White ? "белые" : "чёрные"),
+            GameStatus.Stalemate => "Пат. Ничья",
+            GameStatus.Check => "Шах. Ход " + side,
+            _ => "Ход " + side
+        };
+    }
+
+    private string RoleText()
+    {
+        return myColor switch
+        {
+            PieceColor.White => "Вы играете белыми",
+            PieceColor.Black => "Вы играете чёрными",
+            _ => "Вы зритель"
+        };
+    }
+
+    private string OpponentLink()
+    {
+        return Navigation.ToAbsoluteUri($"/game/{Code}/black").ToString();
+    }
+
+    // Символы фигур из Юникода. \uFE0E в конце просит браузер рисовать символ
+    // как текст, а не как цветной эмодзи (иначе пешка на части устройств станет картинкой).
+    private static string Glyph(PieceType type)
+    {
+        return type switch
+        {
+            PieceType.King => "\u265A\uFE0E",
+            PieceType.Queen => "\u265B\uFE0E",
+            PieceType.Rook => "\u265C\uFE0E",
+            PieceType.Bishop => "\u265D\uFE0E",
+            PieceType.Knight => "\u265E\uFE0E",
+            PieceType.Pawn => "\u265F\uFE0E",
+            _ => ""
+        };
+    }
+}

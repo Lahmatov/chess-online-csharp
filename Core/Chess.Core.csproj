@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Библиотека с ядром шахмат для .NET-проектов (сайт и тесты).
+       Сами исходники лежат в Assets/Scripts/Core, чтобы их видел и Unity.
+       netstandard2.1 и C# 9 выбраны специально: это то, что поддерживает Unity.
+       Если код собирается здесь, он соберётся и в Unity. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <RootNamespace>Chess.Core</RootNamespace>
+    <AssemblyName>Chess.Core</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Assets/Scripts/Core/**/*.cs" LinkBase="Core" />
+  </ItemGroup>
+
+</Project>
